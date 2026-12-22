@@ -1,0 +1,973 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <!-- this is fully ai, i hate html with a passion, but it is what it is -->
+  <meta charset="utf-8">
+  <title>Rocket Flight Viewer</title>
+  <script>window.CESIUM_BASE_URL = "https://cdn.jsdelivr.net/npm/cesium@1.121.1/Build/Cesium/";</script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cesium@1.121.1/Build/Cesium/Widgets/widgets.css">
+  <script src="https://cdn.jsdelivr.net/npm/cesium@1.121.1/Build/Cesium/Cesium.js"></script>
+  <style>
+    html, body, #c { margin: 0; height: 100%; font: 14px system-ui, sans-serif; overflow: hidden; }
+        #p { position: absolute; z-index: 9; top: 10px; left: 10px; width: 320px; max-height: calc(100vh - 20px); box-sizing: border-box; overflow: auto; background: rgba(255, 255, 255, 0.95);
+          padding: 14px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); display: flex; flex-direction: column; gap: 10px; }
+    #p input, #p button, #p select { font: inherit; padding: 6px; border-radius: 4px; border: 1px solid #ccc; }
+    #p button { cursor: pointer; background: #007acc; color: white; border: none; font-weight: bold; }
+    #p button:hover { background: #005999; }
+    #s { font-size: 12px; color: #333; white-space: pre-wrap; background: #f4f4f4; padding: 8px; border-radius: 4px; }
+    #flightToggle { position: absolute; z-index: 11; top: 12px; right: 12px; padding: 9px 12px; border: 0; border-radius: 4px; background: #202a31; color: white; font: inherit; font-weight: 600; cursor: pointer; }
+    #flightPanel { position: absolute; z-index: 12; top: 0; right: 0; width: min(460px, calc(100vw - 16px)); height: 100%; box-sizing: border-box; background: rgba(248, 250, 251, 0.98); box-shadow: -3px 0 16px rgba(0, 0, 0, 0.24); transform: translateX(102%); transition: transform 180ms ease; display: flex; flex-direction: column; }
+    #flightPanel.open { transform: translateX(0); }
+    #flightPanel header { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid #cbd3d8; }
+    #flightPanel h2 { margin: 0; font-size: 17px; }
+    #flightPanel header button { padding: 6px 10px; border: 1px solid #aeb9c0; border-radius: 4px; background: white; cursor: pointer; }
+    #flightPanelContent { overflow: auto; padding: 12px 16px 24px; }
+    #flightPanel section { margin-bottom: 18px; }
+    #flightPanel h3 { margin: 0 0 8px; font-size: 13px; }
+    #weatherStats { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 12px; }
+    #statsTable { width: 100%; border-collapse: collapse; font-size: 11px; }
+    #statsTable th, #statsTable td { padding: 5px 4px; border-bottom: 1px solid #dce2e6; text-align: right; white-space: nowrap; }
+    #statsTable th:first-child, #statsTable td:first-child { text-align: left; white-space: normal; }
+    #statsTable thead { position: sticky; top: 0; background: #eef2f4; }
+    #eventToggles { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 10px; }
+    #eventToggles label { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+    #eventList { margin: 10px 0 0; padding-left: 20px; font-size: 12px; }
+    #eventList li { margin: 4px 0; }
+    #advancedSettings, #customCurveSettings { display: flex; flex-direction: column; gap: 8px; }
+    #advancedSettings[hidden], #customCurveSettings[hidden] { display: none; }
+    #thrustCurvePoints { display: grid; gap: 5px; }
+    .thrustCurveRow { display: grid; grid-template-columns: 1fr 1fr auto; gap: 5px; align-items: center; }
+    .thrustCurveRow input { min-width: 0; width: 100%; box-sizing: border-box; }
+    .thrustCurveRow button, #addThrustPoint { padding: 5px 8px !important; }
+    .motorSpecGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .motorSpecGrid label { font-size: 11px; }
+    .motorSpecGrid input { width: 100%; box-sizing: border-box; margin-top: 3px; }
+    .curveHint { margin: 0; color: #4b5860; font-size: 11px; line-height: 1.4; }
+    #curveCsvStatus { margin: 0; color: #4b5860; font-size: 11px; }
+    #pathTooltip { position: absolute; z-index: 15; pointer-events: none; padding: 6px 8px; border-radius: 3px; background: rgba(20, 28, 32, 0.92); color: white; font-size: 12px; white-space: nowrap; }
+    #pathTooltip[hidden] { display: none; }
+    @media (max-width: 600px) { #p { width: min(320px, calc(100vw - 28px)); max-height: 62vh; overflow: auto; } #flightPanel { width: min(420px, 100vw); } }
+  </style>
+</head>
+<body>
+
+<div id="p">
+  <b>Rocket Flight Viewer</b>
+  <input id="addr" placeholder="Launch address, e.g. 1 Main St, Town, State">
+  <button id="go">Find address</button>
+  <button id="home" disabled>Home: Launch site</button>
+  
+  <label style="font-size:12px">Rocket file (.ork to simulate, or .csv export)
+    <input id="file" type="file" accept=".ork,.csv" style="width: 100%; box-sizing: border-box; margin-top: 4px;">
+  </label>
+  
+  <label style="font-size:12px">Compatible Motor:
+    <select id="motor" disabled style="width: 100%; box-sizing: border-box; margin-top: 4px;">
+      <option value="">-- Upload .ork file first --</option>
+    </select>
+  </label>
+
+  <label style="font-size:12px">Ejection charge delay (seconds)
+    <input id="ejectionDelay" type="number" min="0" step="0.1" placeholder="Motor default" style="width: 100%; box-sizing: border-box; margin-top: 4px;">
+  </label>
+
+  <label style="font-size:12px"><input id="advancedToggle" type="checkbox"> Advanced settings</label>
+  <div id="advancedSettings" hidden>
+    <label style="font-size:12px"><input id="customCurveToggle" type="checkbox"> Use custom thrust curve</label>
+    <div id="customCurveSettings" hidden>
+      <p class="curveHint">Import a two-column CSV or single-motor .eng/.rasp file. RASP motor specs and curve points can be edited below.</p>
+      <label style="font-size:12px">Import thrust curve (.csv, .eng, .rasp)
+        <input id="thrustCurveCsv" type="file" accept=".csv,.eng,.rasp,text/csv" style="width: 100%; box-sizing: border-box; margin-top: 4px;">
+      </label>
+      <p id="curveCsvStatus" aria-live="polite"></p>
+      <div class="motorSpecGrid">
+        <label>Designation<input id="customMotorDesignation" type="text" placeholder="Custom"></label>
+        <label>Manufacturer<input id="customMotorManufacturer" type="text" placeholder="Optional"></label>
+        <label>Diameter (mm)<input id="customMotorDiameter" type="number" min="1" step="any"></label>
+        <label>Length (mm)<input id="customMotorLength" type="number" min="1" step="any"></label>
+        <label>Loaded mass (kg)<input id="customMotorMass" type="number" min="0.001" step="any"></label>
+        <label>Propellant mass (kg)<input id="customMotorPropellant" type="number" min="0" step="any"></label>
+        <label>Standard delays (s)<input id="customMotorDelays" type="text" placeholder="P or 3-5-7"></label>
+      </div>
+      <div class="thrustCurveRow" aria-hidden="true"><strong>Time (s)</strong><strong>Thrust (N)</strong><span></span></div>
+      <div id="thrustCurvePoints"></div>
+      <button id="addThrustPoint" type="button">Add curve point</button>
+    </div>
+  </div>
+  <button id="run">Run Simulation</button>
+  <button id="follow" disabled style="background: #444;">Follow Rocket Closely</button>
+  <div id="s">Loading environment…</div>
+</div>
+
+<div id="c"></div>
+<button id="flightToggle" aria-controls="flightPanel" aria-expanded="false">Flight details</button>
+<aside id="flightPanel" aria-hidden="true">
+  <header><h2>Flight details</h2><button id="flightClose" type="button">Close</button></header>
+  <div id="flightPanelContent">
+    <section><h3>Conditions</h3><div id="weatherStats">Run a flight to load conditions.</div></section>
+    <section><h3>Simulation statistics</h3><div id="flightStats">Run an OpenRocket simulation to load all recorded statistics.</div></section>
+    <section><h3>Key event markers</h3><div id="eventToggles">Run an OpenRocket simulation to load event markers.</div><ol id="eventList"></ol></section>
+  </div>
+</aside>
+<div id="pathTooltip" hidden></div>
+
+<script>
+let V, cfg, loc, rocket, rocketModelUrl, terrainLoaded = false, tilesetLoaded = false;
+let eventMarkers = [], pathHoverHandler, hoverPathEntities = [], hoverPathPoints = [], hoverPathPositions = [];
+let closeFollowActive = false, followRange = 36, followHeading = 0, followPitch = -0.32, followDrag = null;
+const $ = id => document.getElementById(id);
+const log = m => $("s").textContent = m;
+const C3 = Cesium.Cartesian3;
+
+const EVENT_LABELS = {
+  LAUNCH: "Launch",
+  IGNITION: "Motor ignition",
+  LIFTOFF: "Liftoff",
+  LAUNCHROD: "Launch rod cleared",
+  BURNOUT: "Motor burnout",
+  EJECTION_CHARGE: "Ejection charge",
+  STAGE_SEPARATION: "Stage separation",
+  APOGEE: "Apogee",
+  RECOVERY_DEVICE_DEPLOYMENT: "Chute deployment",
+  GROUND_HIT: "Ground impact",
+  SIMULATION_END: "Simulation end",
+  TUMBLE: "Tumble",
+  EXCEPTION: "Simulation exception"
+};
+
+function setFlightPanelOpen(open) {
+  $("flightPanel").classList.toggle("open", open);
+  $("flightPanel").setAttribute("aria-hidden", String(!open));
+  $("flightToggle").setAttribute("aria-expanded", String(open));
+}
+
+$("flightToggle").onclick = () => setFlightPanelOpen(!$("flightPanel").classList.contains("open"));
+$("flightClose").onclick = () => setFlightPanelOpen(false);
+
+function formatStat(value) {
+  return Number.isFinite(value) ? value.toLocaleString(undefined, { maximumFractionDigits: 3 }) : "-";
+}
+
+function renderFlightDetails(result) {
+  const weather = result.weather || {};
+  const weatherRows = [
+    ["Wind", `${weather.wind_ms ?? "-"} m/s from ${weather.wind_dir ?? "-"}°`],
+    ["Temperature", `${weather.temp_c ?? "-"} °C`],
+    ["Pressure", `${weather.pressure_hpa ?? "-"} hPa`],
+    ["Gusts", `${weather.gust_ms ?? "-"} m/s`],
+    ["Launch elevation", `${weather.elevation ?? "-"} m`]
+  ];
+  const weatherContainer = $("weatherStats");
+  weatherContainer.replaceChildren();
+  for (const [label, value] of weatherRows) {
+    const name = document.createElement("span");
+    name.textContent = label;
+    const detail = document.createElement("strong");
+    detail.textContent = value;
+    weatherContainer.append(name, detail);
+  }
+
+  const stats = result.stats || [];
+  const statsContainer = $("flightStats");
+  statsContainer.replaceChildren();
+  if (!stats.length) {
+    statsContainer.textContent = "No simulation statistics available.";
+  } else {
+    const table = document.createElement("table");
+    table.id = "statsTable";
+    const head = document.createElement("thead");
+    const headerRow = document.createElement("tr");
+    for (const label of ["Statistic", "Min", "Max", "Final"]) {
+      const cell = document.createElement("th");
+      cell.textContent = label;
+      headerRow.appendChild(cell);
+    }
+    head.appendChild(headerRow);
+    table.appendChild(head);
+    const body = document.createElement("tbody");
+    for (const stat of stats) {
+      const row = document.createElement("tr");
+      const label = document.createElement("th");
+      label.textContent = stat.unit ? `${stat.name} (${stat.unit})` : stat.name;
+      row.appendChild(label);
+      for (const value of [stat.minimum, stat.maximum, stat.final]) {
+        const cell = document.createElement("td");
+        cell.textContent = formatStat(value);
+        row.appendChild(cell);
+      }
+      body.appendChild(row);
+    }
+    table.appendChild(body);
+    statsContainer.appendChild(table);
+  }
+
+  const events = (result.events || []).filter(event => Number.isFinite(event.time));
+  const toggleContainer = $("eventToggles");
+  const eventList = $("eventList");
+  toggleContainer.replaceChildren();
+  eventList.replaceChildren();
+  if (!events.length) {
+    toggleContainer.textContent = "No discrete events available for this source.";
+    return;
+  }
+
+  const types = [...new Set(events.map(event => event.type))];
+  for (const type of types) {
+    const label = document.createElement("label");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = true;
+    const text = document.createElement("span");
+    text.textContent = EVENT_LABELS[type] || type.replaceAll("_", " ").toLowerCase();
+    checkbox.onchange = () => {
+      for (const marker of eventMarkers) {
+        if (marker.type === type) marker.entity.show = checkbox.checked;
+      }
+    };
+    label.append(checkbox, text);
+    toggleContainer.appendChild(label);
+  }
+
+  for (const event of events) {
+    const label = EVENT_LABELS[event.type] || event.type.replaceAll("_", " ").toLowerCase();
+    const item = document.createElement("li");
+    item.textContent = `T+${event.time.toFixed(2)} s: ${label}${event.source ? ` (${event.source})` : ""}`;
+    eventList.appendChild(item);
+    const position = flightPositionAt(event.time);
+    if (!position) continue;
+    const entity = V.entities.add({
+      position,
+      point: { pixelSize: 11, color: eventColor(event.type), outlineColor: Cesium.Color.WHITE, outlineWidth: 2 },
+      label: { text: label, font: "12px sans-serif", pixelOffset: new Cesium.Cartesian2(0, -16), showBackground: true }
+    });
+    eventMarkers.push({ type: event.type, entity });
+  }
+}
+
+function eventColor(type) {
+  if (type === "RECOVERY_DEVICE_DEPLOYMENT" || type === "EJECTION_CHARGE") return Cesium.Color.CYAN;
+  if (type === "APOGEE") return Cesium.Color.YELLOW;
+  if (type === "GROUND_HIT" || type === "EXCEPTION") return Cesium.Color.RED;
+  if (type === "LAUNCH" || type === "LIFTOFF") return Cesium.Color.LIME;
+  return Cesium.Color.ORANGE;
+}
+
+function flightPositionAt(time) {
+  if (!hoverPathPoints.length) return undefined;
+  let after = hoverPathPoints.findIndex(point => point[0] >= time);
+  if (after < 0) return hoverPathPositions[hoverPathPositions.length - 1];
+  if (after === 0) return hoverPathPositions[0];
+  const before = after - 1;
+  const duration = hoverPathPoints[after][0] - hoverPathPoints[before][0];
+  const amount = duration > 0 ? (time - hoverPathPoints[before][0]) / duration : 0;
+  return C3.lerp(hoverPathPositions[before], hoverPathPositions[after], amount, new C3());
+}
+
+function setupPathHover(entities, points, positions) {
+  hoverPathEntities = entities;
+  hoverPathPoints = points;
+  hoverPathPositions = positions;
+  if (pathHoverHandler) return;
+
+  pathHoverHandler = new Cesium.ScreenSpaceEventHandler(V.scene.canvas);
+  pathHoverHandler.setInputAction(movement => {
+    const tooltip = $("pathTooltip");
+    const picked = V.scene.pick(movement.endPosition);
+    const pickedEntity = picked?.id;
+    if (!picked || !hoverPathEntities.some(entity => pickedEntity === entity || pickedEntity?.id === entity.id)) {
+      tooltip.hidden = true;
+      return;
+    }
+
+    let nearest = -1;
+    let nearestDistance = Infinity;
+    for (let index = 0; index < hoverPathPositions.length; index++) {
+      const windowPosition = Cesium.SceneTransforms.worldToWindowCoordinates(V.scene, hoverPathPositions[index]);
+      if (!windowPosition) continue;
+      const dx = windowPosition.x - movement.endPosition.x;
+      const dy = windowPosition.y - movement.endPosition.y;
+      const distance = dx * dx + dy * dy;
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearest = index;
+      }
+    }
+
+    if (nearest < 0) {
+      tooltip.hidden = true;
+      return;
+    }
+    const point = hoverPathPoints[nearest];
+    let speed = point[7];
+    if (!Number.isFinite(speed)) {
+      const before = Math.max(0, nearest - 1);
+      const after = Math.min(hoverPathPoints.length - 1, nearest + 1);
+      const elapsed = hoverPathPoints[after][0] - hoverPathPoints[before][0];
+      speed = elapsed > 0 ? C3.distance(hoverPathPositions[before], hoverPathPositions[after]) / elapsed : 0;
+    }
+    tooltip.textContent = `T+${point[0].toFixed(2)} s | ${speed.toFixed(1)} m/s`;
+    tooltip.style.left = `${movement.endPosition.x + 14}px`;
+    tooltip.style.top = `${movement.endPosition.y + 14}px`;
+    tooltip.hidden = false;
+  }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
+  V.scene.canvas.addEventListener("mouseleave", () => { $("pathTooltip").hidden = true; });
+}
+
+function updateCloseFollowCamera() {
+  if (!closeFollowActive || !rocket) return;
+  const position = rocket.position.getValue(V.clock.currentTime);
+  if (!position) return;
+  V.camera.lookAt(position, new Cesium.HeadingPitchRange(followHeading, followPitch, followRange));
+}
+
+function startCloseFollow() {
+  if (!rocket) return;
+  closeFollowActive = true;
+  V.trackedEntity = undefined;
+  V.scene.screenSpaceCameraController.enableInputs = false;
+  $("follow").textContent = "Stop Following Rocket";
+  updateCloseFollowCamera();
+}
+
+function stopCloseFollow() {
+  if (!closeFollowActive) return;
+  closeFollowActive = false;
+  followDrag = null;
+  V.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+  V.scene.screenSpaceCameraController.enableInputs = true;
+  $("follow").textContent = "Follow Rocket Closely";
+}
+
+function setupCloseFollowControls() {
+  const canvas = V.scene.canvas;
+  canvas.addEventListener("wheel", event => {
+    if (!closeFollowActive) return;
+    event.preventDefault();
+    followRange = Cesium.Math.clamp(followRange * Math.exp(event.deltaY * 0.001), 3, 1000);
+    updateCloseFollowCamera();
+  }, { passive: false });
+  canvas.addEventListener("pointerdown", event => {
+    if (!closeFollowActive || event.button !== 2) return;
+    followDrag = { x: event.clientX, y: event.clientY };
+    event.preventDefault();
+  });
+  canvas.addEventListener("pointermove", event => {
+    if (!closeFollowActive || !followDrag) return;
+    followHeading = Cesium.Math.zeroToTwoPi(followHeading - (event.clientX - followDrag.x) * 0.006);
+    followPitch = Cesium.Math.clamp(followPitch + (event.clientY - followDrag.y) * 0.004, -1.48, -0.03);
+    followDrag = { x: event.clientX, y: event.clientY };
+    updateCloseFollowCamera();
+  });
+  canvas.addEventListener("pointerup", () => { followDrag = null; });
+  canvas.addEventListener("pointercancel", () => { followDrag = null; });
+  V.scene.preRender.addEventListener(updateCloseFollowCamera);
+}
+
+async function api(u, o) {
+  const r = await fetch(u, o);
+  const j = await r.json();
+  if (!r.ok) throw Error(j.error || r.status);
+  return j;
+}
+
+function addThrustCurvePoint(time = "", thrust = "") {
+  const row = document.createElement("div");
+  row.className = "thrustCurveRow";
+  for (const [label, value] of [["Time in seconds", time], ["Thrust in newtons", thrust]]) {
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = "0";
+    input.step = "any";
+    input.value = value;
+    input.placeholder = label;
+    input.setAttribute("aria-label", label);
+    row.appendChild(input);
+  }
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.textContent = "Remove";
+  remove.setAttribute("aria-label", "Remove thrust curve point");
+  remove.onclick = () => row.remove();
+  row.appendChild(remove);
+  $("thrustCurvePoints").appendChild(row);
+}
+
+function readCustomThrustCurve() {
+  const points = [...$("thrustCurvePoints").children].map(row =>
+    [...row.querySelectorAll("input")].map(input => input.value.trim() ? Number(input.value) : NaN)
+  );
+  return validateCustomThrustCurve(points);
+}
+
+function validateCustomThrustCurve(points) {
+  if (points.length > 200) throw Error("A custom thrust curve can contain at most 200 points.");
+  if (points.length < 2 || points.some(point => point.length !== 2 || point.some(value => !Number.isFinite(value)))) {
+    throw Error("Add at least two complete time/thrust points.");
+  }
+  if (points[0][0] !== 0 || points.some((point, index) => point[0] > 600 || (index > 0 && point[0] <= points[index - 1][0]))) {
+    throw Error("Curve time must start at 0 seconds and increase strictly (maximum 600 seconds).");
+  }
+  if (points.some(point => point[1] < 0 || point[1] > 200000) || !points.some(point => point[1] > 0)) {
+    throw Error("Thrust values must be between 0 and 200000 N, with at least one positive value.");
+  }
+  return points;
+}
+
+function parseThrustCsvRow(line, lineNumber) {
+  const cells = [];
+  let cell = "";
+  let quoted = false;
+  let quoteClosed = false;
+  for (let index = 0; index < line.length; index++) {
+    const character = line[index];
+    if (quoted) {
+      if (character === '"' && line[index + 1] === '"') {
+        cell += '"';
+        index++;
+      } else if (character === '"') {
+        quoted = false;
+        quoteClosed = true;
+      } else {
+        cell += character;
+      }
+    } else if (character === ",") {
+      cells.push(cell.trim());
+      cell = "";
+      quoteClosed = false;
+    } else if (character === '"') {
+      if (cell.trim() || quoteClosed) throw Error(`Line ${lineNumber} has an unexpected quote.`);
+      quoted = true;
+    } else if (quoteClosed && !/\s/.test(character)) {
+      throw Error(`Line ${lineNumber} has characters after a closing quote.`);
+    } else if (!quoteClosed) {
+      cell += character;
+    }
+  }
+  if (quoted) throw Error(`Line ${lineNumber} has an unclosed quote.`);
+  cells.push(cell.trim());
+  return cells;
+}
+
+function parseCsvThrustCurve(text) {
+  const rows = text.replace(/^\uFEFF/, "").split(/\r?\n/)
+    .map((line, index) => ({ line: index + 1, text: line.trim() }))
+    .filter(row => row.text && !row.text.startsWith("#"))
+    .map(row => ({ ...row, cells: parseThrustCsvRow(row.text, row.line) }));
+  if (!rows.length) throw Error("The selected CSV is empty.");
+
+  const normalizeHeader = value => value.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const timeIndexes = row => row.cells.map(normalizeHeader).flatMap((value, index) =>
+    /^time/.test(value) || value === "t" ? [index] : []
+  );
+  const thrustIndexes = row => row.cells.map(normalizeHeader).flatMap((value, index) =>
+    /^(thrust|force)/.test(value) || /^(newton|newtons|f)$/.test(value) ? [index] : []
+  );
+  const headerIndex = rows.findIndex(row => {
+    const times = timeIndexes(row);
+    const thrusts = thrustIndexes(row);
+    return times.length === 1 && thrusts.length === 1 && times[0] !== thrusts[0];
+  });
+  const hasPartialHeader = rows.some(row => timeIndexes(row).length || thrustIndexes(row).length);
+  let timeColumn = 0;
+  let thrustColumn = 1;
+  let timeScale = 1;
+  let thrustScale = 1;
+  let dataRows = rows;
+  let metadataRows = 0;
+
+  if (headerIndex >= 0) {
+    const header = rows[headerIndex];
+    if (header.cells.length !== 2) throw Error(`Header on line ${header.line} must contain exactly time and thrust columns.`);
+    timeColumn = timeIndexes(header)[0];
+    thrustColumn = thrustIndexes(header)[0];
+    const timeSuffix = normalizeHeader(header.cells[timeColumn]).replace(/^(time|t)/, "");
+    if (["ms", "msec", "millisecond", "milliseconds"].includes(timeSuffix)) timeScale = 0.001;
+    else if (["min", "mins", "minute", "minutes"].includes(timeSuffix)) timeScale = 60;
+    else if (!["", "s", "sec", "secs", "second", "seconds"].includes(timeSuffix)) {
+      throw Error(`Time units in the header on line ${header.line} are unsupported.`);
+    }
+    const thrustName = normalizeHeader(header.cells[thrustColumn]);
+    const thrustSuffix = thrustName.replace(/^(thrust|force)/, "");
+    if (["", "n", "newton", "newtons"].includes(thrustSuffix) || ["newton", "newtons"].includes(thrustName)) thrustScale = 1;
+    else if (["kn", "kilonewton", "kilonewtons"].includes(thrustSuffix)) thrustScale = 1000;
+    else if (["lbf", "poundforce"].includes(thrustSuffix)) thrustScale = 4.4482216152605;
+    else throw Error(`Thrust units in the header on line ${header.line} are unsupported.`);
+    metadataRows = headerIndex;
+    dataRows = rows.slice(headerIndex + 1);
+  } else if (hasPartialHeader) {
+    throw Error("CSV header must contain one time column and one thrust column.");
+  }
+
+  const points = dataRows.map(row => {
+    if (row.cells.length !== 2) throw Error(`Line ${row.line} must contain exactly two columns.`);
+    const point = [Number(row.cells[timeColumn]) * timeScale, Number(row.cells[thrustColumn]) * thrustScale];
+    if (row.cells.some(cell => !cell) || point.some(value => !Number.isFinite(value))) {
+      throw Error(`Line ${row.line} must contain numeric time and thrust values.`);
+    }
+    return point;
+  });
+  return { points, notes: metadataRows ? [`skipped ${metadataRows} metadata rows`] : [] };
+}
+
+function parseRaspMotorFile(text) {
+      const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/)
+        .map((line, index) => ({ line: index + 1, text: line.trim() }))
+        .filter(row => row.text && !row.text.startsWith(";") && !row.text.startsWith("#"));
+      const fieldsFor = line => (line.match(/"(?:[^"]|"")*"|'(?:[^']|'')*'|\S+/g) || [])
+        .map(field => field.replace(/^(["'])(.*)\1$/, "$2").replace(/""/g, '"').replace(/''/g, "'"));
+      const isHeader = row => {
+        const fields = fieldsFor(row.text);
+        return fields.length >= 7 && [1, 2, 4, 5].every(index => Number.isFinite(Number(fields[index])));
+      };
+      const headerIndexes = lines.flatMap((row, index) => isHeader(row) ? [index] : []);
+      if (!headerIndexes.length) throw Error("No RASP motor header found; expected designation, diameter, length, delay, propellant mass, total mass, and manufacturer.");
+      if (headerIndexes.length > 1) throw Error("This importer accepts one motor per .eng/.rasp file.");
+
+      const headerIndex = headerIndexes[0];
+      const headerRow = lines[headerIndex];
+      const header = fieldsFor(headerRow.text);
+      const [designation, diameterText, lengthText, delays, propellantText, massText] = header;
+      const metadata = {
+        designation,
+        diameter_mm: Number(diameterText),
+        length_mm: Number(lengthText),
+        delays,
+        propellant_mass_kg: Number(propellantText),
+        mass_kg: Number(massText),
+        manufacturer: header.slice(6).join(" ")
+      };
+      if (!metadata.designation || /\s/.test(metadata.designation) || !metadata.manufacturer) {
+        throw Error(`RASP header on line ${headerRow.line} needs a single-token designation and manufacturer.`);
+      }
+      if (!Number.isFinite(metadata.diameter_mm) || metadata.diameter_mm <= 0 || metadata.diameter_mm > 500 ||
+          !Number.isFinite(metadata.length_mm) || metadata.length_mm <= 0 || metadata.length_mm > 5000) {
+        throw Error(`RASP header on line ${headerRow.line} has invalid dimensions in millimeters.`);
+      }
+      if (!Number.isFinite(metadata.mass_kg) || metadata.mass_kg <= 0 ||
+          !Number.isFinite(metadata.propellant_mass_kg) || metadata.propellant_mass_kg < 0 || metadata.propellant_mass_kg >= metadata.mass_kg) {
+        throw Error(`RASP header on line ${headerRow.line} needs valid total and propellant masses in kilograms.`);
+      }
+      if (!/^(?:P|\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)*)$/i.test(metadata.delays)) {
+        throw Error(`RASP header on line ${headerRow.line} has an invalid delay field.`);
+      }
+
+      const points = [];
+      for (const row of lines.slice(headerIndex + 1)) {
+        if (isHeader(row)) throw Error("This importer accepts one motor per .eng/.rasp file.");
+        const values = row.text.split(/[\s,]+/);
+        if (values.length !== 2) throw Error(`Line ${row.line} must contain one time and one thrust value.`);
+        const point = values.map(Number);
+        if (point.some(value => !Number.isFinite(value))) throw Error(`Line ${row.line} must contain numeric time and thrust values.`);
+        points.push(point);
+      }
+
+      return { points, metadata };
+    }
+
+    function readCustomMotorMetadata() {
+      const fields = {
+        designation: $("customMotorDesignation").value.trim(),
+        manufacturer: $("customMotorManufacturer").value.trim(),
+        diameter_mm: $("customMotorDiameter").value.trim(),
+        length_mm: $("customMotorLength").value.trim(),
+        mass_kg: $("customMotorMass").value.trim(),
+        propellant_mass_kg: $("customMotorPropellant").value.trim(),
+        delays: $("customMotorDelays").value.trim()
+      };
+      if (Object.values(fields).every(value => !value)) return null;
+      for (const key of ["diameter_mm", "length_mm", "mass_kg", "propellant_mass_kg"]) {
+        fields[key] = fields[key] ? Number(fields[key]) : null;
+        if (fields[key] !== null && !Number.isFinite(fields[key])) throw Error(`Motor ${key.replaceAll("_", " ")} must be a number.`);
+      }
+      if (fields.propellant_mass_kg !== null && fields.mass_kg !== null && fields.propellant_mass_kg >= fields.mass_kg) {
+        throw Error("Propellant mass must be less than loaded mass.");
+      }
+      if (fields.diameter_mm !== null && (fields.diameter_mm <= 0 || fields.diameter_mm > 500)) throw Error("Motor diameter must be between 0 and 500 mm.");
+      if (fields.length_mm !== null && (fields.length_mm <= 0 || fields.length_mm > 5000)) throw Error("Motor length must be between 0 and 5000 mm.");
+      if (fields.mass_kg !== null && (fields.mass_kg <= 0 || fields.mass_kg > 10000)) throw Error("Loaded motor mass must be between 0 and 10000 kg.");
+      if (fields.propellant_mass_kg !== null && fields.propellant_mass_kg < 0) throw Error("Propellant mass cannot be negative.");
+      if (fields.delays && !/^(?:P|\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)*)$/i.test(fields.delays)) {
+        throw Error("Standard delays must be P or hyphen-separated seconds, such as 3-5-7.");
+      }
+      return fields;
+    }
+
+    $("thrustCurveCsv").onchange = async () => {
+      const file = $("thrustCurveCsv").files[0];
+      if (!file) return;
+      try {
+        if (file.size > 1000000) throw Error("Motor data files must be smaller than 1 MB.");
+        const extension = file.name.split(".").pop().toLowerCase();
+        let imported;
+        if (extension === "eng" || extension === "rasp") imported = parseRaspMotorFile(await file.text());
+        else if (extension === "csv") imported = parseCsvThrustCurve(await file.text());
+        else throw Error("Choose a .csv, .eng, or .rasp file.");
+
+        let points = imported.points;
+        const addedStartPoint = points.length > 0 && points[0][0] > 0;
+        if (addedStartPoint) points = [[0, 0], ...points];
+        validateCustomThrustCurve(points);
+        $("thrustCurvePoints").replaceChildren();
+        for (const [time, thrust] of points) addThrustCurvePoint(time, thrust);
+        if (imported.metadata) {
+          $("customMotorDesignation").value = imported.metadata.designation;
+          $("customMotorManufacturer").value = imported.metadata.manufacturer;
+          $("customMotorDiameter").value = imported.metadata.diameter_mm;
+          $("customMotorLength").value = imported.metadata.length_mm;
+          $("customMotorMass").value = imported.metadata.mass_kg;
+          $("customMotorPropellant").value = imported.metadata.propellant_mass_kg;
+          $("customMotorDelays").value = imported.metadata.delays;
+        }
+        const notes = [...(imported.notes || [])];
+        if (addedStartPoint) notes.push("added a zero-thrust start point at 0 s");
+        $("advancedToggle").checked = true;
+        $("advancedSettings").hidden = false;
+        $("customCurveToggle").checked = true;
+        $("customCurveSettings").hidden = false;
+        $("curveCsvStatus").textContent = `Loaded ${points.length} points from ${file.name}${notes.length ? ` (${notes.join("; ")})` : ""}.`;
+      } catch (error) {
+        $("curveCsvStatus").textContent = error.message;
+      }
+    };
+
+$("advancedToggle").onchange = () => {
+  $("advancedSettings").hidden = !$("advancedToggle").checked;
+  if (!$("advancedToggle").checked) {
+    $("customCurveToggle").checked = false;
+    $("customCurveSettings").hidden = true;
+  }
+};
+$("customCurveToggle").onchange = () => {
+  $("customCurveSettings").hidden = !$("customCurveToggle").checked;
+};
+$("addThrustPoint").onclick = () => addThrustCurvePoint();
+
+(async () => {
+  cfg = await api("/api/status");
+  if (cfg.ion_token) Cesium.Ion.defaultAccessToken = cfg.ion_token;
+
+  // Initialize Cesium Viewer with explicit OpenStreetMap base layer
+  V = new Cesium.Viewer("c", {
+    baseLayer: new Cesium.ImageryLayer(
+      new Cesium.OpenStreetMapImageryProvider({ url: "https://tile.openstreetmap.org/" })
+    ),
+    baseLayerPicker: false,
+    geocoder: false,
+    sceneModePicker: false,
+    navigationHelpButton: false,
+    homeButton: false
+  });
+
+  V.scene.globe.show = true;
+  V.scene.globe.depthTestAgainstTerrain = false;
+
+  const cameraController = V.scene.screenSpaceCameraController;
+  cameraController.translateEventTypes = Cesium.CameraEventType.LEFT_DRAG;
+  cameraController.rotateEventTypes = Cesium.CameraEventType.RIGHT_DRAG;
+  cameraController.zoomEventTypes = Cesium.CameraEventType.WHEEL;
+  $("c").addEventListener("contextmenu", event => event.preventDefault());
+  setupCloseFollowControls();
+
+  // Load world terrain if token exists
+  if (cfg.ion_token) {
+    try {
+      V.terrainProvider = await Cesium.CesiumTerrainProvider.fromIonAssetId(1);
+      V.scene.globe.depthTestAgainstTerrain = true;
+      terrainLoaded = true;
+    } catch (e) {
+      console.warn("World terrain failed to load, falling back to standard ellipsoid.", e);
+    }
+  }
+
+  // Load the account's Google Photorealistic 3D Tiles asset from Cesium ion
+  if (cfg.ion_token) {
+    try {
+      const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(2275207, {
+        maximumScreenSpaceError: 8,
+        dynamicScreenSpaceError: false
+      });
+      V.scene.primitives.add(tileset);
+      tilesetLoaded = true;
+    } catch (err) {
+      console.warn("Failed to load Cesium ion 3D Tiles asset 2275207:", err);
+    }
+  } else if (cfg.google_key) {
+    try {
+      const tileset = await Cesium.Cesium3DTileset.fromUrl(
+        "https://tile.googleapis.com/v1/3dtiles/root.json?key=" + cfg.google_key,
+        { maximumScreenSpaceError: 8, dynamicScreenSpaceError: false }
+      );
+      V.scene.primitives.add(tileset);
+      tilesetLoaded = true;
+    } catch (err) {
+      console.warn("Failed to load Google 3D Tiles:", err);
+    }
+  }
+
+  const orOK = cfg.jar && cfg.java && cfg.orhelper;
+  $("run").textContent = orOK ? "Run OpenRocket Simulation" : "Run (CSV / Demo)";
+  log((orOK ? "OpenRocket ready." : "OpenRocket not set up; CSV/demo mode active.") +
+      "\n" + (terrainLoaded ? "3D terrain loaded." : "3D terrain unavailable; set CESIUM_ION_TOKEN.") +
+      "\n" + (tilesetLoaded ? "Photorealistic 3D tiles loaded." : "3D buildings unavailable."));
+})().catch(e => log("Initialization error: " + e.message));
+
+// Detect motor mount size and populate compatible motors drop-down
+$("file").onchange = async () => {
+  const f = $("file").files[0];
+  const motorSel = $("motor");
+  if (rocketModelUrl) URL.revokeObjectURL(rocketModelUrl);
+  rocketModelUrl = null;
+  
+  motorSel.innerHTML = '<option value="">-- Default motor configuration --</option>';
+  motorSel.disabled = true;
+  $("follow").disabled = true;
+  $("follow").textContent = "Follow Rocket Closely";
+
+  if (f && f.name.endsWith(".ork") && cfg.jar && cfg.java && cfg.orhelper) {
+    try {
+      log("Exporting rocket 3D model from .ork file…");
+      const response = await fetch("/api/model", { method: "POST", body: f });
+      if (!response.ok) {
+        const error = await response.json();
+        throw Error(error.error || response.status);
+      }
+      rocketModelUrl = URL.createObjectURL(await response.blob());
+    } catch (e) {
+      log("Could not load rocket 3D model: " + e.message);
+    }
+
+    try {
+      log("Reading motor mount geometry from .ork file…");
+      const res = await api("/api/motors", { method: "POST", body: f });
+
+      if (res.mount_found && res.motors && res.motors.length > 0) {
+        const mountHeader = `Mount: ${res.mount_name} (${res.diameter_mm}mm)`;
+        
+        // Build option list with impulse class tags
+        const optionsHTML = res.motors.map(m => {
+          const name = m.full_name || m;
+          const cls = m.impulse_class ? `[Class ${m.impulse_class}] ` : "";
+          return `<option value="${name}">${cls}${name}</option>`;
+        }).join("");
+
+        motorSel.innerHTML = `<option value="">Default Config (${mountHeader})</option>` + optionsHTML;
+        motorSel.disabled = false;
+        
+        log(`Detected ${res.mount_name} (${res.diameter_mm}mm).\nLoaded ${res.motors.length} compatible motors.`);
+      } else if (res.motors && res.motors.length > 0) {
+        // Fallback for legacy simple array format
+        motorSel.innerHTML = `<option value="">Default Config</option>` +
+          res.motors.map(m => `<option value="${m.full_name || m}">${m.full_name || m}</option>`).join("");
+        motorSel.disabled = false;
+        log(`Loaded ${res.motors.length} matching motors.`);
+      } else {
+        log("No matching motors found for this rocket's motor mount size.");
+      }
+    } catch (e) { 
+      log("Could not query motor database: " + e.message); 
+    }
+  }
+};
+
+$("addr").onkeydown = e => { if (e.key === "Enter") $("go").click(); };
+
+function focusLaunchSite() {
+  if (!loc || !V) return;
+  stopCloseFollow();
+  V.camera.flyToBoundingSphere(new Cesium.BoundingSphere(C3.fromDegrees(loc.lon, loc.lat), 200),
+    { offset: new Cesium.HeadingPitchRange(0, -0.6, 1200) });
+}
+
+$("home").onclick = focusLaunchSite;
+
+$("go").onclick = async () => {
+  try {
+    log("Searching location…");
+    loc = await api("/api/geocode?q=" + encodeURIComponent($("addr").value));
+    stopCloseFollow();
+    V.trackedEntity = undefined;
+    rocket = undefined;
+    $("follow").disabled = true;
+    $("follow").textContent = "Follow Rocket Closely";
+    $("home").disabled = false;
+    V.entities.removeAll();
+    V.entities.add({
+      position: C3.fromDegrees(loc.lon, loc.lat),
+      point: { pixelSize: 10, color: Cesium.Color.LIME, heightReference: Cesium.HeightReference.CLAMP_TO_GROUND }
+    });
+    focusLaunchSite();
+    log(loc.name);
+  } catch (e) { log(e.message); }
+};
+
+$("run").onclick = async () => {
+  try {
+    if (!loc) throw Error("Enter a launch location and press Find first.");
+    log("Running trajectory simulation…");
+    const f = $("file").files[0];
+    const motor = $("motor").value;
+    const ejectionDelay = $("ejectionDelay").value;
+    const customCurve = $("customCurveToggle").checked ? readCustomThrustCurve() : null;
+    const motorMetadata = customCurve ? readCustomMotorMetadata() : null;
+    const hasCompleteMotorSpecs = motorMetadata &&
+      ["diameter_mm", "length_mm", "mass_kg", "propellant_mass_kg"].every(key => motorMetadata[key] !== null);
+    if (customCurve && (!f || !f.name.toLowerCase().endsWith(".ork"))) {
+      throw Error("Custom thrust curves require an OpenRocket (.ork) file.");
+    }
+    if (customCurve && !motor && !hasCompleteMotorSpecs) {
+      throw Error("Select a compatible motor or enter diameter, length, loaded mass, and propellant mass.");
+    }
+    const url = `/?lat=${loc.lat}&lon=${loc.lon}&fname=${encodeURIComponent(f ? f.name : "")}&motor=${encodeURIComponent(motor)}&ejection_delay=${encodeURIComponent(ejectionDelay)}`;
+    const r = await api(url, {
+      method: "POST",
+      body: f || "",
+      headers: customCurve ? {
+        "X-Thrust-Curve": JSON.stringify(customCurve),
+        ...(motorMetadata ? { "X-Custom-Motor": JSON.stringify(motorMetadata) } : {})
+      } : {}
+    });
+    
+    await draw(r);
+    renderFlightDetails(r);
+    
+    const w = r.weather;
+    const ap = Math.max(...r.points.map(p => p[3]));
+    log(`${r.source}: apogee ${ap.toFixed(1)} m\nWind ${w.wind_ms} m/s from ${w.wind_dir}°, ${w.temp_c}°C, ${w.pressure_hpa} hPa`);
+  } catch (e) { log(e.message); }
+};
+
+$("follow").onclick = () => {
+  if (!rocket) return;
+  if (closeFollowActive) stopCloseFollow();
+  else startCloseFollow();
+};
+
+async function draw(r) {
+  const P = r.points, el = r.weather.elevation || 0;
+  const wasFollowing = closeFollowActive;
+  stopCloseFollow();
+  V.trackedEntity = undefined;
+  let groundHeights = P.map(() => el);
+  if (terrainLoaded && P.length) {
+    try {
+      const sampled = await Cesium.sampleTerrainMostDetailed(
+        V.terrainProvider,
+        P.map(p => Cesium.Cartographic.fromDegrees(p[2], p[1]))
+      );
+      groundHeights = sampled.map(p => Number.isFinite(p.height) ? p.height : el);
+    } catch (e) {
+      console.warn("Terrain sampling failed; using launch-site elevation.", e);
+    }
+  }
+
+  const heightAboveGround = (point, index) => Math.max(0, point[3]) + groundHeights[index];
+  V.entities.removeAll();
+  eventMarkers = [];
+  
+  // Launch pad marker
+  V.entities.add({
+    position: C3.fromDegrees(loc.lon, loc.lat),
+    point: { pixelSize: 10, color: Cesium.Color.LIME, heightReference: Cesium.HeightReference.CLAMP_TO_GROUND }
+  });
+  
+  const flat = P.flatMap((p, index) => [p[2], p[1], heightAboveGround(p, index)]);
+  
+  // 3D Flight Path Polyline & Ground Curtain
+  const line = V.entities.add({ 
+    polyline: {
+      positions: C3.fromDegreesArrayHeights(flat),
+      width: 7,
+      material: new Cesium.PolylineOutlineMaterialProperty({
+        color: Cesium.Color.ORANGE,
+        outlineColor: Cesium.Color.BLACK.withAlpha(0.9),
+        outlineWidth: 2
+      }),
+      depthFailMaterial: Cesium.Color.CYAN
+    }
+  });
+  const pathPositions = P.map((point, index) =>
+    C3.fromDegrees(point[2], point[1], heightAboveGround(point, index))
+  );
+  
+  const curtain = V.entities.add({
+    wall: {
+      positions: C3.fromDegreesArrayHeights(flat),
+      minimumHeights: groundHeights,
+      material: Cesium.Color.ORANGE.withAlpha(0.25)
+    }
+  });
+  setupPathHover([line, curtain], P, pathPositions);
+  
+  // Sampled trajectory animation setup
+  const sp = new Cesium.SampledPositionProperty();
+  const hasAttitude = P.some(p => Number.isFinite(p[4]) && Number.isFinite(p[5]));
+  const orientation = new Cesium.SampledProperty(Cesium.Quaternion);
+  const firstAttitude = P.find(p => Number.isFinite(p[4]) && Number.isFinite(p[5]));
+  let theta = firstAttitude ? firstAttitude[4] : Math.PI / 2;
+  let phi = firstAttitude ? firstAttitude[5] : 0;
+  let roll = firstAttitude && Number.isFinite(firstAttitude[6]) ? firstAttitude[6] : 0;
+  const t0 = Cesium.JulianDate.now();
+  
+  P.forEach((p, index) => {
+    const sampleTime = Cesium.JulianDate.addSeconds(t0, p[0], new Cesium.JulianDate());
+    const position = C3.fromDegrees(p[2], p[1], heightAboveGround(p, index));
+    sp.addSample(sampleTime, position);
+
+    if (hasAttitude) {
+      if (Number.isFinite(p[4]) && Number.isFinite(p[5])) {
+        theta = p[4];
+        phi = p[5];
+      }
+      if (Number.isFinite(p[6])) roll = p[6];
+      const hpr = new Cesium.HeadingPitchRoll(
+        Math.PI / 2 - phi,
+        theta - Math.PI / 2,
+        roll
+      );
+      orientation.addSample(
+        sampleTime,
+        Cesium.Transforms.headingPitchRollQuaternion(position, hpr)
+      );
+    }
+  });
+  
+  const end = Cesium.JulianDate.addSeconds(t0, P[P.length - 1][0], new Cesium.JulianDate());
+  
+  rocket = V.entities.add({
+    position: sp,
+    ...(hasAttitude ? { orientation } : {}),
+    viewFrom: new Cesium.Cartesian3(0, -18, 6),
+    ...(rocketModelUrl
+      ? { model: { uri: rocketModelUrl, minimumPixelSize: 32, maximumScale: 100 } }
+      : { point: { pixelSize: 12, color: Cesium.Color.RED } }),
+    availability: new Cesium.TimeIntervalCollection([new Cesium.TimeInterval({ start: t0, stop: end })])
+  });
+  $("follow").disabled = false;
+  $("follow").textContent = "Follow Rocket Closely";
+  
+  // Apogee Label
+  const apogeeIndex = P.reduce((maxIndex, p, index) => p[3] > P[maxIndex][3] ? index : maxIndex, 0);
+  const a = P[apogeeIndex];
+  V.entities.add({
+    position: C3.fromDegrees(a[2], a[1], heightAboveGround(a, apogeeIndex)),
+    label: { 
+      text: "Apogee " + a[3].toFixed(1) + " m", 
+      pixelOffset: new Cesium.Cartesian2(0, -20), 
+      showBackground: true 
+    }
+  });
+  
+  // Animation Clock Controls
+  V.clock.startTime = t0.clone();
+  V.clock.stopTime = end.clone();
+  V.clock.currentTime = t0.clone();
+  V.clock.clockRange = Cesium.ClockRange.LOOP_STOP;
+  V.clock.shouldAnimate = true;
+  V.timeline.zoomTo(t0, end);
+  if (wasFollowing) startCloseFollow();
+  else V.flyTo(line);
+}
+</script>
+
+</body>
+</html>

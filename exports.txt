@@ -1,0 +1,7 @@
+export OPENROCKET_JAR="/path/to/file"
+
+export JAVA_HOME="/path/to/file"
+
+export CESIUM_ION_TOKEN='token'
+
+export PORT= 8766
